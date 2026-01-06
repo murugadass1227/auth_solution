@@ -3,24 +3,30 @@ import { Entity, PrimaryGeneratedColumn, Column } from 'typeorm';
 @Entity('users')
 export class User {
   @PrimaryGeneratedColumn()
-  id: number;   
+  id: number;
 
   @Column()
-  fullname: string;   
+  fullname: string;
 
   @Column({ unique: true })
-  email: string;    
+  email: string;
 
   @Column({ select: false })
-  password: string;   
+  password: string;
 
   @Column({ type: 'varchar', nullable: true })
   otp: string | null;
 
-@Column({ type: 'timestamp', nullable: true })
-otpExpire: Date | null;
+  @Column({ type: 'timestamp', nullable: true })
+  otpExpire: Date | null;
 
-@Column({ default: false })
-isVerified: boolean;
+  @Column({ default: false })
+  isVerified: boolean;
+
+  @Column({ type: 'varchar', select: false, nullable: true })
+  refreshTokenHash: string | null;
+
+  @Column({ type: 'timestamp', nullable: true })
+  refreshTokenExpire: Date | null;
 
 }

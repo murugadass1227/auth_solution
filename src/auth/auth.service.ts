@@ -3,6 +3,8 @@ import { User } from 'src/entity/user.entity';
 import { Repository } from 'typeorm';
 import { InjectRepository } from '@nestjs/typeorm';
 import { sendMail } from 'src/mail/mail.service';
+import { JwtService } from '@nestjs/jwt';
+import * as crypto from 'crypto';
 // import * as bcrypt from 'bcrypt';
 
 @Injectable()
@@ -10,6 +12,7 @@ export class AuthService {
   constructor(
     @InjectRepository(User)
     private usersRepo: Repository<User>,
+    private readonly jwtService: JwtService,
   ) {}
 
  // ===== SIGNUP =====
@@ -106,7 +109,7 @@ async signup(data: any) {
     // get user + password explicitly
     const user = await this.usersRepo
       .createQueryBuilder('user')
-      .addSelect('user.password')
+      .addSelect(['user.password', 'user.refreshTokenHash', 'user.refreshTokenExpire'])
       .where('user.email = :email', { email })
       .getOne();
 
@@ -121,6 +124,13 @@ async signup(data: any) {
       throw new UnauthorizedException('Invalid email or password');
     }
 
+    const tokens = await this.signTokens(user.id, user.email);
+    const refreshExpiry = this.getRefreshExpiry();
+
+    user.refreshTokenHash = this.hashToken(tokens.refreshToken);
+    user.refreshTokenExpire = refreshExpiry;
+    await this.usersRepo.save(user);
+
     return {
       message: 'Login success',
       user: {
@@ -128,6 +138,7 @@ async signup(data: any) {
         fullname: user.fullname,
         email: user.email,
       },
+      tokens,
     };
   }
 
@@ -162,5 +173,74 @@ async signup(data: any) {
     await this.usersRepo.save(user);
 
     return { message: 'Password reset successful — please login' };
+  }
+
+  // ===== REFRESH TOKENS =====
+  async refreshTokens(refreshToken: string) {
+    if (!refreshToken) {
+      throw new UnauthorizedException('Refresh token required');
+    }
+
+    const payload = await this.jwtService
+      .verifyAsync<{ sub: number; email: string }>(refreshToken, {
+        secret: process.env.JWT_REFRESH_SECRET ?? 'refresh-secret',
+      })
+      .catch(() => {
+        throw new UnauthorizedException('Invalid refresh token');
+      });
+
+    const user = await this.usersRepo
+      .createQueryBuilder('user')
+      .addSelect(['user.refreshTokenHash', 'user.refreshTokenExpire'])
+      .where('user.id = :id', { id: payload.sub })
+      .getOne();
+
+    if (
+      !user ||
+      !user.refreshTokenHash ||
+      !user.refreshTokenExpire ||
+      user.refreshTokenExpire < new Date()
+    ) {
+      throw new UnauthorizedException('Refresh token invalid or expired');
+    }
+
+    const incomingHash = this.hashToken(refreshToken);
+    if (incomingHash !== user.refreshTokenHash) {
+      throw new UnauthorizedException('Refresh token invalid');
+    }
+
+    const tokens = await this.signTokens(user.id, user.email);
+    const refreshExpiry = this.getRefreshExpiry();
+
+    user.refreshTokenHash = this.hashToken(tokens.refreshToken);
+    user.refreshTokenExpire = refreshExpiry;
+    await this.usersRepo.save(user);
+
+    return { tokens };
+  }
+
+  // ===== HELPERS =====
+  private hashToken(token: string) {
+    return crypto.createHash('sha256').update(token).digest('hex');
+  }
+
+  private async signTokens(userId: number, email: string) {
+    const payload = { sub: userId, email };
+    const accessToken = await this.jwtService.signAsync(payload, {
+      secret: process.env.JWT_ACCESS_SECRET ?? 'access-secret',
+      // seconds; default 15 minutes
+      expiresIn: Number(process.env.JWT_ACCESS_EXPIRES ?? 900),
+    });
+    const refreshToken = await this.jwtService.signAsync(payload, {
+      secret: process.env.JWT_REFRESH_SECRET ?? 'refresh-secret',
+      // seconds; default 7 days
+      expiresIn: Number(process.env.JWT_REFRESH_EXPIRES ?? 60 * 60 * 24 * 7),
+    });
+    return { accessToken, refreshToken };
+  }
+
+  private getRefreshExpiry() {
+    const ttl = Number(process.env.JWT_REFRESH_TTL_MS ?? 1000 * 60 * 60 * 24 * 7);
+    return new Date(Date.now() + ttl);
   }
 }

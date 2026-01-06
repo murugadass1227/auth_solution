@@ -6,6 +6,7 @@ import { ForgotPasswordDto } from './dto/forgot.dto';
 import { ResetPasswordDto } from './dto/reset.dto';
 import { VerifyOtpDto } from './dto/verify-otp.dto';
 import { ResendOtpDto } from './dto/resend-otp.dto';
+import { RefreshTokenDto } from './dto/refresh-token.dto';
 
 @Controller('auth')
 export class AuthController {
@@ -29,6 +30,11 @@ export class AuthController {
     @Post('login')
     login(@Body() loginDto: LoginDto) {
       return this.authService.login(loginDto.email, loginDto.password);
+    }
+
+    @Post('refresh')
+    refresh(@Body() body: RefreshTokenDto) {
+      return this.authService.refreshTokens(body.refreshToken);
     }
 
     @Post('forgot-password')
